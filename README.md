@@ -112,10 +112,31 @@ Conversational assistant connected to live database records:
 |---|---|
 | `Ctrl + B` | Switch immediately to Voice & Smart Bill workspace |
 | `Ctrl + M` | Switch to Manual Touch POS Grid |
-| `Ctrl + K` | Focus Global Product / Customer Search |
+| `Ctrl + K` | Open Global Command Palette (Search SKU / Bills / Actions) |
+| `Ctrl + P` | Open Instant Price, Margin & Stock Checker |
 | `Ctrl + I` | Open BillMate AI Assistant Copilot |
 | `Space` | Toggle Voice Microphone on/off (in billing tab) |
 | `Esc` | Close any active modal, scanner, or receipt preview |
+
+---
+
+## 🏗️ Architecture & Security
+
+- **Frontend**: React 18, Vite, Tailwind CSS, Redux Toolkit, Framer Motion, Recharts, `jspdf` + `html2canvas`, Web Speech API, Web Audio API.
+- **Backend**: Node.js + Express (`backend/server.js`), Helmet security headers, CORS, JWT authentication (`jsonwebtoken`), `bcryptjs` password hashing.
+- **Database**: MongoDB via Mongoose (`MONGODB_URI`) with automatic zero-config JSON sandbox fallback (`backend/config/db_fallback.json`) for local development.
+- **Multi-Shop Data Isolation & RBAC**: Every store-scoped route (`/api/stores`, `/api/products`, `/api/orders`, `/api/customers`, `/api/expenses`, `/api/nlp/billmate`) enforces `verifyStoreAccess` / `requireStoreAccess` middleware in `backend/middleware/authMiddleware.js`, ensuring one shop can never access or mutate another shop's data.
+
+---
+
+## ⚙️ Environment Variables (`backend/.env`)
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `PORT` | No | `5001` | Express API server port |
+| `JWT_SECRET` | Yes (prod) | Dev fallback | Secret key for signing 7-day JWT session tokens |
+| `MONGODB_URI` | No | JSON Sandbox | MongoDB connection string; omit to use local `db_fallback.json` |
+| `NODE_ENV` | No | `development` | Runtime environment (`development` / `production`) |
 
 ---
 
@@ -126,38 +147,39 @@ Conversational assistant connected to live database records:
 - **npm** v9+
 
 ### 1. Clone the repository
-\`\`\`bash
+```bash
 git clone https://github.com/samk1245/voice-bill-app.git
 cd voice-bill-app
-\`\`\`
+```
 
 ### 2. Backend Setup
-\`\`\`bash
+```bash
 cd backend
 npm install
 npm start
-\`\`\`
+```
 *Backend starts on `http://localhost:5001` with an automated local JSON sandbox database (`config/db_fallback.json`).*
 
 ### 3. Frontend Setup
-\`\`\`bash
+```bash
 cd ../frontend
 npm install
 npm run dev
-\`\`\`
+```
 *Frontend opens on `http://localhost:5173` with Vite HMR.*
 
-### 4. Running Unit Tests
-\`\`\`bash
+### 4. Running the Test Suite (21 Tests)
+```bash
 cd backend
-node --test tests/billing.test.js
-\`\`\`
+npm test
+```
+Runs billing arithmetic & GST unit tests (`billing.test.js`), multilingual voice parser & fuzzy correction tests (`nlpParser.test.js`), and multi-shop API isolation integration tests (`api.integration.test.js`).
 
 ---
 
 ## 🔑 Demo Login Credentials
-- **Mobile Number**: `9876543210`
-- **Default Dev OTP**: `123456`
+- **Email / Password**: `demo@voicebill.ai` / `password123` (or SuperAdmin: `admin@voicebill.ai` / `adminpassword`)
+- **Mobile OTP**: `9876543210` with OTP `123456`
 - **Role**: Store Owner (`Apna Super Bazaar & Kirana`)
 
 ---
