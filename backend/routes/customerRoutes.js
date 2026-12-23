@@ -1,6 +1,6 @@
 import express from 'express';
 import { Customer, Order } from '../models/index.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireStoreAccess, verifyStoreAccess } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
@@ -8,7 +8,7 @@ const router = express.Router();
 const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
 
 // 1. List all customers for a store (with search by name/mobile)
-router.get('/store/:storeId', authenticate, async (req, res) => {
+router.get('/store/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const { search } = req.query;
@@ -41,7 +41,7 @@ router.get('/store/:storeId', authenticate, async (req, res) => {
 });
 
 // 2. Create a new customer
-router.post('/create', authenticate, async (req, res) => {
+router.post('/create', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { name, mobile, email, address, gstin, storeId } = req.body;
 
@@ -91,6 +91,11 @@ router.put('/:id', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Customer not found.' });
     }
 
+    const access = await verifyStoreAccess(customer.storeId, req.user);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const updated = await Customer.findByIdAndUpdate(
       req.params.id,
       {
@@ -116,6 +121,11 @@ router.get('/:id', authenticate, async (req, res) => {
     const customer = await Customer.findById(req.params.id);
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found.' });
+    }
+
+    const access = await verifyStoreAccess(customer.storeId, req.user);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
     }
 
     // Fetch orders associated with this customer by mobile or name
@@ -160,6 +170,11 @@ router.get('/:id/ledger', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Customer not found.' });
     }
 
+    const access = await verifyStoreAccess(customer.storeId, req.user);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const ledger = customer.ledger || [];
 
     // Sort ledger by date descending
@@ -185,6 +200,11 @@ router.post('/:id/payment', authenticate, async (req, res) => {
     const customer = await Customer.findById(req.params.id);
     if (!customer) {
       return res.status(404).json({ message: 'Customer not found.' });
+    }
+
+    const access = await verifyStoreAccess(customer.storeId, req.user);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
     }
 
     const payAmount = Number(amount);

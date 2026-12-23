@@ -1,6 +1,6 @@
 import express from 'express';
 import { Expense } from '../models/index.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireStoreAccess, verifyStoreAccess } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
@@ -20,7 +20,7 @@ const VALID_CATEGORIES = [
 ];
 
 // 1. List expenses for a store (with date range, category filter)
-router.get('/store/:storeId', authenticate, async (req, res) => {
+router.get('/store/:storeId', authenticate, requireStoreAccess(['Owner', 'Manager', 'Vendor']), async (req, res) => {
   try {
     const { storeId } = req.params;
     const { startDate, endDate, category, search } = req.query;
@@ -69,7 +69,7 @@ router.get('/store/:storeId', authenticate, async (req, res) => {
 });
 
 // 2. Create a new expense
-router.post('/create', authenticate, async (req, res) => {
+router.post('/create', authenticate, requireStoreAccess(['Owner', 'Manager', 'Vendor']), async (req, res) => {
   try {
     const { storeId, category, amount, description, date, paymentMethod, reference } = req.body;
 
@@ -110,6 +110,11 @@ router.put('/:id', authenticate, async (req, res) => {
     const expense = await Expense.findById(req.params.id);
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found.' });
+    }
+
+    const access = await verifyStoreAccess(expense.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
     }
 
     // Do not update finalized expenses
@@ -160,6 +165,11 @@ router.delete('/:id', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Expense not found.' });
     }
 
+    const access = await verifyStoreAccess(expense.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     if (expense.finalized) {
       return res.status(400).json({ message: 'Cannot delete a finalized expense record.' });
     }
@@ -173,7 +183,7 @@ router.delete('/:id', authenticate, async (req, res) => {
 });
 
 // 5. Expense summary by category and date range
-router.get('/summary/:storeId', authenticate, async (req, res) => {
+router.get('/summary/:storeId', authenticate, requireStoreAccess(['Owner', 'Manager', 'Vendor']), async (req, res) => {
   try {
     const { storeId } = req.params;
     const { startDate, endDate } = req.query;

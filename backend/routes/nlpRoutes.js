@@ -1,5 +1,6 @@
 import express from 'express';
 import { Product, Customer } from '../models/index.js';
+import { authenticate, requireStoreAccess } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
@@ -221,7 +222,7 @@ router.post('/parse', async (req, res) => {
 
 
 // 5. BillMate AI Assistant - Natural Language Business Queries & Insights
-router.post('/billmate', async (req, res) => {
+router.post('/billmate', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { prompt, storeId } = req.body;
     if (!prompt || !storeId) {

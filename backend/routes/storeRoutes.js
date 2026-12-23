@@ -1,13 +1,21 @@
 import express from 'express';
 import { Store } from '../models/index.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, verifyStoreAccess } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 // 1. Get all stores owned by the current user (Multi-shop support)
 router.get('/my-stores', authenticate, async (req, res) => {
   try {
-    const stores = await Store.find({ ownerId: req.user.id });
+    const allStores = await Store.find({});
+    const stores = allStores.filter(st => {
+      if (req.user.role === 'SuperAdmin') return true;
+      const ownerId = st.ownerId ? st.ownerId.toString() : '';
+      if (ownerId === req.user.id) return true;
+      return Array.isArray(st.staff) && st.staff.some(m =>
+        (m.userId && m.userId.toString() === req.user.id) || (m.email && m.email === req.user.email)
+      );
+    });
     res.json(stores);
   } catch (err) {
     console.error('Fetch my stores error:', err);
@@ -22,7 +30,11 @@ router.get('/:id', authenticate, async (req, res) => {
     if (!store) {
       return res.status(404).json({ message: 'Store not found' });
     }
-    res.json(store);
+    const access = await verifyStoreAccess(req.params.id, req.user);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+    res.json(access.store);
   } catch (err) {
     console.error('Fetch store error:', err);
     res.status(500).json({ message: 'Error retrieving store details' });
@@ -321,11 +333,12 @@ router.get('/meta/templates', (req, res) => {
 });
 
 
-// 4b. Full Store Database Backup Export
+// 4b. Full Store Database Backup Export (Owner/Manager only)
 router.get('/:id/backup', authenticate, async (req, res) => {
   try {
-    const store = await Store.findById(req.params.id);
-    if (!store) return res.status(404).json({ message: 'Store not found' });
+    const access = await verifyStoreAccess(req.params.id, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) return res.status(access.status).json({ message: access.message });
+    const store = access.store;
 
     const { Product, Order, Customer, Expense } = await import('../models/index.js');
     const [products, orders, customers, expenses] = await Promise.all([
@@ -354,9 +367,12 @@ router.get('/:id/backup', authenticate, async (req, res) => {
   }
 });
 
-// 4c. Restore Store Database from Backup JSON
+// 4c. Restore Store Database from Backup JSON (Owner only)
 router.post('/:id/restore', authenticate, async (req, res) => {
   try {
+    const access = await verifyStoreAccess(req.params.id, req.user, ['Owner', 'Vendor']);
+    if (!access.allowed) return res.status(access.status).json({ message: access.message });
+
     const { backup } = req.body;
     if (!backup || !backup.products || !backup.store) {
       return res.status(400).json({ message: 'Invalid backup file structure' });

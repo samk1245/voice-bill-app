@@ -1,6 +1,6 @@
 import express from 'express';
 import { Order, Product, Customer, Store, Expense } from '../models/index.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireStoreAccess, verifyStoreAccess } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
@@ -8,7 +8,7 @@ const router = express.Router();
 const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
 
 // 1. Get all bills/invoices for a store with filtering & search
-router.get('/store/:storeId', authenticate, async (req, res) => {
+router.get('/store/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const { search, paymentStatus, paymentMethod, startDate, endDate } = req.query;
@@ -58,7 +58,7 @@ router.get('/store/:storeId', authenticate, async (req, res) => {
 });
 
 // 2. Real-time Analytics & Dashboard Metrics
-router.get('/analytics/:storeId', authenticate, async (req, res) => {
+router.get('/analytics/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const orders = await Order.find({ storeId });
@@ -212,7 +212,7 @@ router.get('/analytics/:storeId', authenticate, async (req, res) => {
 });
 
 // 3. Create a new verified bill/invoice with strict arithmetic & stock updates
-router.post('/create', authenticate, async (req, res) => {
+router.post('/create', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const {
       storeId,
@@ -430,6 +430,11 @@ router.put('/:id/status', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
 
+    const access = await verifyStoreAccess(order.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     if (order.status === 'Cancelled' && status === 'Cancelled') {
       return res.status(400).json({ message: 'Invoice is already cancelled.' });
     }
@@ -491,6 +496,11 @@ router.post('/:id/payment', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
 
+    const access = await verifyStoreAccess(order.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const payAmt = Number(amount);
     if (isNaN(payAmt) || payAmt <= 0) {
       return res.status(400).json({ message: 'Valid payment amount is required.' });
@@ -537,7 +547,7 @@ router.post('/:id/payment', authenticate, async (req, res) => {
 });
 
 // 6. Customer Ledger & Directory
-router.get('/customers/:storeId', authenticate, async (req, res) => {
+router.get('/customers/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const list = await Customer.find({ storeId });
@@ -549,7 +559,7 @@ router.get('/customers/:storeId', authenticate, async (req, res) => {
 });
 
 // 7. Add Customer
-router.post('/customer/add', authenticate, async (req, res) => {
+router.post('/customer/add', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId, name, mobile, email, address, gstin } = req.body;
     if (!storeId || !name) {
@@ -592,6 +602,11 @@ router.post('/pay-udhaar', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
+    const access = await verifyStoreAccess(customer.storeId, req.user);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const payAmount = round2(Number(amount));
     const newPending = round2(Math.max(0, (customer.pendingCredit || 0) - payAmount));
 
@@ -615,7 +630,7 @@ router.post('/pay-udhaar', authenticate, async (req, res) => {
 });
 
 // 9. Export Orders to CSV
-router.get('/export-csv/:storeId', authenticate, async (req, res) => {
+router.get('/export-csv/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const orders = await Order.find({ storeId });

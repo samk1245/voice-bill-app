@@ -1,14 +1,14 @@
 import express from 'express';
 import { Product } from '../models/index.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireStoreAccess, verifyStoreAccess } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 // Helper: 2-decimal rounding
 const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
 
-// 1. Get all products for a store (authenticated) with search, category filter, and sorting
-router.get('/store/:storeId', authenticate, async (req, res) => {
+// 1. Get all products for a store (authenticated + isolated) with search, category filter, and sorting
+router.get('/store/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const { search, category, status, sortBy, sortOrder } = req.query;
@@ -57,8 +57,8 @@ router.get('/store/:storeId', authenticate, async (req, res) => {
   }
 });
 
-// 2. Create single product
-router.post('/add', authenticate, async (req, res) => {
+// 2. Create single product (Owner/Manager/Vendor)
+router.post('/add', authenticate, requireStoreAccess(['Owner', 'Manager', 'Vendor']), async (req, res) => {
   try {
     const {
       storeId,
@@ -153,6 +153,11 @@ router.put('/:id', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Product not found.' });
     }
 
+    const access = await verifyStoreAccess(product.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const updated = await Product.findByIdAndUpdate(
       req.params.id,
       {
@@ -196,6 +201,11 @@ router.post('/adjust-stock', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Product not found.' });
     }
 
+    const access = await verifyStoreAccess(product.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const delta = Number(changeQuantity);
     const newStock = Math.max(0, Number(product.stock || 0) + delta);
 
@@ -225,7 +235,7 @@ router.post('/adjust-stock', authenticate, async (req, res) => {
 });
 
 // 5. Bulk CSV / JSON Import
-router.post('/bulk-import', authenticate, async (req, res) => {
+router.post('/bulk-import', authenticate, requireStoreAccess(['Owner', 'Manager', 'Vendor']), async (req, res) => {
   try {
     const { storeId, products = [] } = req.body;
     if (!storeId || !Array.isArray(products) || products.length === 0) {
@@ -278,7 +288,7 @@ router.post('/bulk-import', authenticate, async (req, res) => {
 });
 
 // 6. Export Products to CSV
-router.get('/export-csv/:storeId', authenticate, async (req, res) => {
+router.get('/export-csv/:storeId', authenticate, requireStoreAccess(), async (req, res) => {
   try {
     const { storeId } = req.params;
     const products = await Product.find({ storeId });
@@ -317,6 +327,11 @@ router.delete('/:id', authenticate, async (req, res) => {
     const product = await Product.findById(req.params.id);
     if (!product) {
       return res.status(404).json({ message: 'Product not found.' });
+    }
+
+    const access = await verifyStoreAccess(product.storeId, req.user, ['Owner', 'Manager', 'Vendor']);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
     }
 
     await Product.findByIdAndDelete(req.params.id);
