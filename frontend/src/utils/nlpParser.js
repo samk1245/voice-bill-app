@@ -118,6 +118,44 @@ const commonAliases = {
   'register': 'notebook'
 };
 
+// Levenshtein edit distance for intelligent speech recognition typo correction
+const levenshtein = (a, b) => {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+};
+
+const findFuzzyProduct = (term, products) => {
+  if (!term || term.length < 3 || !Array.isArray(products) || products.length === 0) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const p of products) {
+    const pName = (p.name || '').toLowerCase();
+    // Compare full name and individual words of product name
+    const candidates = [pName, ...pName.split(/\s+/).filter(w => w.length >= 3)];
+    for (const cand of candidates) {
+      const dist = levenshtein(term, cand);
+      const maxAllowed = term.length >= 6 ? 2 : 1;
+      if (dist <= maxAllowed && dist < bestDist) {
+        bestDist = dist;
+        best = p;
+      }
+    }
+  }
+  return best;
+};
+
 export const parseVoiceCommand = (rawText, products = [], customers = []) => {
   if (!rawText || typeof rawText !== 'string') {
     return { intent: 'empty', message: 'No speech recognized.' };
@@ -207,9 +245,11 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
   if (
     (queryText.includes('save') && (queryText.includes('bill') || queryText.includes('invoice'))) ||
     (queryText.includes('confirm') && (queryText.includes('bill') || queryText.includes('order') || queryText.includes('invoice'))) ||
+    (queryText.includes('generate') && (queryText.includes('final bill') || queryText.includes('final invoice'))) ||
     queryText.includes('bill confirm') ||
     queryText.includes('bill banao') ||
     queryText.includes('finalize bill') ||
+    queryText.includes('final bill') ||
     queryText.includes('generate the invoice and save')
   ) {
     return {
@@ -249,8 +289,9 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
     }
   }
 
-  // 4. DISCOUNT COMMANDS
-  if (queryText.includes('discount') || queryText.includes('chhoot')) {
+  // 4. STANDALONE DISCOUNT COMMANDS (only short-circuit if no multi-item segments exist)
+  const hasMultiSegments = /\s+aur\s+|\s+and\s+|\s+plus\s+|,\s*/i.test(queryText);
+  if (!hasMultiSegments && (queryText.includes('discount') || queryText.includes('chhoot'))) {
     const percentMatch = queryText.match(/(\d+)\s*(?:percent|%)\s*(?:discount|chhoot)/);
     if (percentMatch) {
       return {
@@ -281,7 +322,12 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
     queryText.includes('remove the') ||
     queryText.includes('cancel the')
   ) {
-    if (queryText.includes('last item') || queryText.includes('aakhri item')) {
+    if (
+      queryText.includes('last item') ||
+      queryText.includes('last product') ||
+      queryText.includes('aakhri item') ||
+      queryText.includes('aakhri product')
+    ) {
       return {
         intent: 'remove_last_item',
         message: 'Removed last item from cart.'
@@ -367,6 +413,7 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
   const detectedItems = [];
   const detectedClarifications = [];
   let detectedCustomer = null;
+  let detectedDiscount = null;
 
   customers.forEach(c => {
     if (queryText.includes(c.name.toLowerCase())) {
@@ -375,16 +422,32 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
   });
 
   segments.forEach(segment => {
-    let seg = segment.replace(/^(add|dena|de do|karo|please|daal do|put)\s+/i, '').trim();
+    let seg = segment.replace(/^(add|dena|de do|karo|please|daal do|put|apply)\s+/i, '').trim();
 
-    // Check explicit per-item price: e.g. "at 500 rupees each", "at ₹750", "for 15000 rupees"
-    let explicitPrice = null;
-    const priceMatch = seg.match(/(?:at|price|for|ke bhaav|rate)?\s*₹?\s*(\d+(?:,\d+)*)\s*(?:rupees|rupaye|rs|each|prati|per)?/i);
-    if (seg.includes('at ') || seg.includes('each') || seg.includes('rate') || seg.includes('price') || seg.includes('for ') || seg.includes('₹')) {
-      if (priceMatch && priceMatch[1]) {
-        explicitPrice = parseInt(priceMatch[1].replace(/,/g, ''), 10);
-        seg = seg.replace(priceMatch[0], '').trim();
+    // Check if this segment is a discount clause (e.g. "apply a 5 percent discount")
+    if (seg.includes('discount') || seg.includes('chhoot')) {
+      const pct = seg.match(/(\d+)\s*(?:percent|%)\s*(?:discount|chhoot)/i);
+      if (pct) {
+        detectedDiscount = { discountType: 'percentage', value: parseInt(pct[1], 10) };
+        return;
       }
+      const flat = seg.match(/(?:discount|chhoot)\s*(?:of|amount)?\s*(\d+)/i) ||
+                   seg.match(/(\d+)\s*(?:rupees|rupaye|rs|inr)?\s*(?:ka\s*)?(?:discount|chhoot)/i);
+      if (flat) {
+        detectedDiscount = { discountType: 'fixed', value: parseInt(flat[1], 10) };
+        return;
+      }
+    }
+
+    // Check explicit per-item price: e.g. "at 60 rupees per kilo", "at 500 rupees each", "at ₹750"
+    let explicitPrice = null;
+    const priceMatch =
+      seg.match(/(?:at|price|for|ke bhaav|rate)\s*₹?\s*(\d+(?:,\d+)*)\s*(?:rupees|rupaye|rs)?\s*(?:per\s+(?:kilo|kg|kilogram|packet|pkt|piece|pc|litre|liter|l|gram|box|strip)|each|prati)?/i) ||
+      seg.match(/₹\s*(\d+(?:,\d+)*)\s*(?:rupees|rupaye|rs|each|prati)?/i) ||
+      seg.match(/(\d+(?:,\d+)*)\s*(?:rupees|rupaye|rs)\s*(?:per\s+(?:kilo|kg|kilogram|packet|pkt|piece|pc|litre|liter|l|gram|box|strip)|each|prati)?/i);
+    if (priceMatch && priceMatch[1]) {
+      explicitPrice = parseInt(priceMatch[1].replace(/,/g, ''), 10);
+      seg = seg.replace(priceMatch[0], '').trim();
     }
 
     const words = seg.split(/\s+/);
@@ -398,6 +461,9 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
         qty = parseNumber(w);
       } else if (i === 1 && parseUnit(w)) {
         unit = parseUnit(w);
+      } else if (w === 'of' && remainingWords.length === 0) {
+        // Skip connector "of" in "2 kilos of rice" or "3 packets of milk"
+        continue;
       } else {
         remainingWords.push(words[i]);
       }
@@ -417,6 +483,9 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
       const pName = p.name.toLowerCase();
       return pName.includes(searchTarget) || searchTarget.includes(pName);
     });
+    const fuzzyMatch = (!exactMatch && partialMatches.length === 0)
+      ? findFuzzyProduct(searchTarget, products)
+      : null;
 
     if (exactMatch) {
       detectedItems.push({
@@ -442,6 +511,19 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
         stock: partialMatches[0].stock || 0,
         image: partialMatches[0].image || ''
       });
+    } else if (fuzzyMatch) {
+      detectedItems.push({
+        productId: fuzzyMatch._id,
+        sku: fuzzyMatch.sku || 'SKU-000',
+        name: fuzzyMatch.name,
+        price: explicitPrice !== null ? explicitPrice : fuzzyMatch.price,
+        quantity: qty,
+        unit: unit || fuzzyMatch.unit || 'pcs',
+        taxRate: fuzzyMatch.taxRate || 5,
+        stock: fuzzyMatch.stock || 0,
+        image: fuzzyMatch.image || '',
+        correctedFrom: searchTarget
+      });
     } else if (partialMatches.length > 1) {
       detectedClarifications.push({
         term: searchTarget,
@@ -465,8 +547,20 @@ export const parseVoiceCommand = (rawText, products = [], customers = []) => {
       intent: 'billing_items',
       customer: detectedCustomer,
       items: detectedItems,
+      discount: detectedDiscount,
       clarifications: detectedClarifications,
       message: `Detected ${detectedItems.length} item(s) for billing.`
+    };
+  }
+
+  if (detectedDiscount) {
+    return {
+      intent: 'apply_discount',
+      discountType: detectedDiscount.discountType,
+      value: detectedDiscount.value,
+      message: detectedDiscount.discountType === 'percentage'
+        ? `Applied ${detectedDiscount.value}% discount.`
+        : `Applied ₹${detectedDiscount.value} discount.`
     };
   }
 

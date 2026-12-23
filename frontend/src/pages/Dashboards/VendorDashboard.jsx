@@ -113,6 +113,8 @@ export default function VendorDashboard() {
   const [isProcessingAI, setIsProcessingAI] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [micPermission, setMicPermission] = useState('prompt');
+  const [voiceHistory, setVoiceHistory] = useState([]);
+  const [showVoiceConfirmModal, setShowVoiceConfirmModal] = useState(false);
   const recognitionRef = useRef(null);
 
   // Current Bill Form & Cart
@@ -312,6 +314,7 @@ export default function VendorDashboard() {
         setShowCommandPalette(false);
         setShowPriceCheckerModal(false);
         setShowSplitModal(false);
+        setShowVoiceConfirmModal(false);
         setDeleteInvoiceModal({ isOpen: false, invoice: null, loading: false });
         setCustomerDetailModal({ isOpen: false, customer: null });
         setShowTemplateModal(false);
@@ -517,6 +520,10 @@ export default function VendorDashboard() {
 
     try {
       const parsed = parseVoiceCommand(commandText, products, customers);
+      setVoiceHistory(prev => [
+        { id: Date.now(), text: commandText, intent: parsed.intent, message: parsed.message },
+        ...prev.slice(0, 4)
+      ]);
 
       // Customer setting intent
       if (parsed.intent === 'customer_set') {
@@ -591,10 +598,17 @@ export default function VendorDashboard() {
           handleClearCart();
           addToast('Cart cleared via voice.', 'info');
         } else if (parsed.action === 'print_bill' || parsed.action === 'confirm_bill') {
-          handleFinalizeBill(true);
+          if (cartItems.length === 0) {
+            addToast('Cart is empty. Add items before finalizing.', 'warning');
+          } else {
+            if (talkbackEnabled) {
+              speakVoice(`Total ${computedTotals.grandTotal} rupaye ka bill confirm karein?`);
+            }
+            setShowVoiceConfirmModal(true);
+          }
         } else if (parsed.action === 'generate_pdf') {
           if (cartItems.length > 0) {
-            handleFinalizeBill(false);
+            setShowVoiceConfirmModal(true);
           } else {
             addToast('Cart is empty. Add items first before generating PDF.', 'warning');
           }
@@ -635,12 +649,28 @@ export default function VendorDashboard() {
         itemsToAdd.forEach(item => {
           addItemToCart(item, item.quantity || 1);
         });
+
+        // Apply inline discount if spoken in the same compound sentence
+        if (parsed.discount) {
+          if (parsed.discount.discountType === 'percentage') {
+            const addedSubtotal = itemsToAdd.reduce((s, i) => s + Number(i.price || 0) * Number(i.quantity || 1), 0);
+            const newSubtotal = computedTotals.subtotal + addedSubtotal;
+            const discountAmt = Math.round((newSubtotal * (parsed.discount.value / 100)) * 100) / 100;
+            setOverallDiscount(discountAmt);
+            addToast(`Added ${itemsToAdd.length} item(s) & applied ${parsed.discount.value}% discount (-${currency}${discountAmt}).`, 'success');
+          } else {
+            setOverallDiscount(parsed.discount.value);
+            addToast(`Added ${itemsToAdd.length} item(s) & applied ${currency}${parsed.discount.value} discount.`, 'success');
+          }
+        } else {
+          addToast(`Added ${itemsToAdd.length} item(s) from voice.`, 'success');
+        }
+
         if (soundEnabled) playScanBeep();
         if (talkbackEnabled) {
           const names = itemsToAdd.map(i => `${i.quantity} ${i.name}`).join(' aur ');
           speakVoice(`${names} bill mein jod diya.`);
         }
-        addToast(`Added ${itemsToAdd.length} item(s) from voice.`, 'success');
       }
 
       // Customer detected inside multi-item sentence
@@ -1628,49 +1658,87 @@ export default function VendorDashboard() {
           ========================================================================= */}
           {activeTab === 'billing' && (
             <div className="space-y-6 animate-fade-in">
-              {/* Top Banner: Voice Microphone Bar & Quick Fill */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#1B0D3D] via-[#131B38] to-[#080B1A] text-white shadow-glow-purple flex flex-col md:flex-row items-center justify-between gap-4 border border-[#713CFF]/40 backdrop-blur-2xl relative overflow-hidden">
-                <div className="flex items-center gap-4 z-10 w-full md:w-auto">
-                  <button
-                    onClick={toggleRecording}
-                    className={`h-14 w-14 min-w-14 rounded-2xl flex items-center justify-center transition-all duration-200 active:scale-95 shadow-xl ${
-                      isRecording 
-                        ? 'bg-rose-600 text-white ring-4 ring-rose-400/50 animate-pulse' 
-                        : 'btn-gradient-primary text-white shadow-glow-purple'
-                    }`}
-                  >
-                    {isRecording ? <MicOff className="h-7 w-7" /> : <Mic className="h-7 w-7" />}
-                  </button>
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold flex items-center gap-2">
-                      <span>{isRecording ? 'Listening... Speak Your Bill' : 'Voice Billing Copilot'}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/30 text-violet-200 border border-violet-400/30">
-                        Hinglish / Hindi / English
-                      </span>
-                    </h2>
-                    <p className="text-xs text-violet-200/80">
-                      {liveTranscript || 'Example: "Add two chawal at 60 and 1 sunflower oil" or "5% discount"'}
-                    </p>
+              {/* Top Banner: Voice Microphone Bar (Charcoal + Soft Studio Orange + Cream) */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#18181B] text-[#FAF8F5] shadow-md flex flex-col gap-3 border border-zinc-800 relative overflow-hidden">
+                <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                  <div className="flex items-center gap-4 z-10 w-full md:w-auto">
+                    <button
+                      onClick={toggleRecording}
+                      className={`h-14 w-14 min-w-14 rounded-2xl flex items-center justify-center transition-all duration-200 active:scale-95 shadow-lg ${
+                        isRecording 
+                          ? 'bg-rose-600 text-white ring-4 ring-rose-500/40 animate-pulse' 
+                          : 'bg-[#EA580C] hover:bg-[#C2410C] text-white'
+                      }`}
+                    >
+                      {isRecording ? <MicOff className="h-7 w-7" /> : <Mic className="h-7 w-7" />}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-base sm:text-lg font-bold flex flex-wrap items-center gap-2">
+                        <span>{isRecording ? 'Listening... Speak Your Bill' : 'Voice Billing Studio'}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-500/15 text-orange-300 border border-orange-500/30">
+                          Hinglish / Hindi / English
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          micPermission === 'denied'
+                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                            : isRecording
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                        }`}>
+                          {micPermission === 'denied' ? 'Mic Blocked' : isRecording ? 'Mic Active' : 'Mic Ready'}
+                        </span>
+                      </h2>
+                      <p className="text-xs text-zinc-400 truncate mt-0.5">
+                        {liveTranscript || 'Try: "Add 2 kilos of rice at 60 rupees per kilo, 3 packets of milk, and apply 5% discount"'}
+                      </p>
+                      {isRecording && (
+                        <div className="flex items-end gap-1 h-4 mt-1.5" aria-hidden="true">
+                          {[0, 1, 2, 3, 4, 5, 6].map((bar) => (
+                            <span
+                              key={bar}
+                              className="w-1 bg-[#EA580C] rounded-full wave-bar"
+                              style={{ animationDelay: `${bar * 0.1}s` }}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 z-10 w-full md:w-auto justify-end">
+                    <button
+                      onClick={handleLoadQuickGroceryCart}
+                      className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-[#FAF8F5] text-xs font-semibold border border-zinc-700 transition flex items-center gap-1.5"
+                      title="Instantly populates 6 popular grocery products with photos & prices into the cart"
+                    >
+                      <Sparkles className="h-4 w-4 text-amber-400" />
+                      <span>Quick Fill Cart (6 Items)</span>
+                    </button>
+                    <button
+                      onClick={() => setShowBarcodeModal(true)}
+                      className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-[#FAF8F5] text-xs font-semibold border border-zinc-700 transition flex items-center gap-1.5"
+                    >
+                      <QrCode className="h-4 w-4 text-orange-400" />
+                      <span>Barcode Scan</span>
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 z-10 w-full md:w-auto justify-end">
-                  <button
-                    onClick={handleLoadQuickGroceryCart}
-                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold backdrop-blur border border-white/20 transition flex items-center gap-1.5"
-                    title="Instantly populates 6 popular grocery products with photos & prices into the cart"
-                  >
-                    <Sparkles className="h-4 w-4 text-amber-300" />
-                    <span>✨ Quick Fill Cart (6 Items)</span>
-                  </button>
-                  <button
-                    onClick={() => setShowBarcodeModal(true)}
-                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold backdrop-blur border border-white/20 transition flex items-center gap-1.5"
-                  >
-                    <QrCode className="h-4 w-4" />
-                    <span>Barcode Scan</span>
-                  </button>
-                </div>
+                {/* Recent Voice Command History */}
+                {voiceHistory.length > 0 && (
+                  <div className="pt-2 border-t border-zinc-800/80 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-zinc-500 font-semibold mr-1">Recent voice:</span>
+                    {voiceHistory.map(vh => (
+                      <span
+                        key={vh.id}
+                        className="px-2 py-0.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 truncate max-w-[240px]"
+                        title={vh.message}
+                      >
+                        "{vh.text}"
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* ⚡ Quick Grocery Combos Strip */}
@@ -3402,9 +3470,64 @@ export default function VendorDashboard() {
         </div>
       )}
 
+      {/* Voice Finalize Confirmation Modal (Never finalize financial bills silently) */}
+      {showVoiceConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-orange-500/15 text-orange-600 dark:text-orange-400 flex items-center justify-center">
+                <Mic className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">Confirm Voice Invoice</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Review details before finalizing transaction</p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Customer</span>
+                <span className="font-bold text-slate-900 dark:text-white">{cartCustomerInput.name || 'Walk-in Cash Customer'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Line Items</span>
+                <span className="font-bold text-slate-900 dark:text-white">{cartItems.length} item(s)</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Payment Mode</span>
+                <span className="font-bold text-slate-900 dark:text-white">{paymentMethod}</span>
+              </div>
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex justify-between items-baseline">
+                <span className="font-bold text-slate-900 dark:text-white">Grand Total</span>
+                <span className="text-lg font-black text-blue-600 dark:text-blue-400">{currency}{computedTotals.grandTotal}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                onClick={() => setShowVoiceConfirmModal(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                Edit Cart
+              </button>
+              <button
+                onClick={() => {
+                  setShowVoiceConfirmModal(false);
+                  handleFinalizeBill(false);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition flex items-center gap-1.5"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Confirm & Generate Bill</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Floating Reactive AI Voice Dock (Displays Soundwave Ripples when recording) */}
       {isRecording && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-6 py-3.5 rounded-full bg-slate-900/95 dark:bg-slate-950/95 border-2 border-violet-500 shadow-2xl shadow-violet-900/60 backdrop-blur-xl animate-in slide-in-from-bottom duration-300">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-6 py-3.5 rounded-full bg-[#18181B]/95 border-2 border-[#EA580C] shadow-2xl backdrop-blur-xl animate-in slide-in-from-bottom duration-300">
           <div className="relative flex items-center justify-center">
             <span className="absolute -inset-2 rounded-full bg-rose-500/30 animate-ping" />
             <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-rose-500 to-pink-600 flex items-center justify-center text-white shadow-lg shadow-rose-500/50">
